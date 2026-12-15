@@ -60,6 +60,42 @@ export class StreamErrorBoundary extends Component {
   }
 }
 
+/* ── Peer to peer streams ── */
+
+/**
+ * Whether an add-on answered with a bare torrent rather than a playable link.
+ *
+ * Stremio add-ons reply in two shapes. One carries a url, which any player can
+ * open. The other carries only an infoHash, a torrent fingerprint that the
+ * client is expected to resolve by joining a swarm itself. Stremio ships a
+ * BitTorrent engine and plays the second kind; VaultTV has none, and depends
+ * on a debrid service having already cached the torrent so the add-on can hand
+ * back a url instead. A title nobody has cached yet therefore returns results
+ * that look complete and cannot be played here at all.
+ *
+ * Nothing in the add-on's own labelling distinguishes the two: a P2P entry
+ * carries the same release name, resolution and seed count as a playable one.
+ * Unmarked it renders as an ordinary tile that silently does nothing when
+ * pressed, which reads as the app being broken rather than the title being
+ * uncached, so both are surfaced explicitly below.
+ */
+function isP2POnly(stream) {
+  return !stream?.url && !!stream?.infoHash
+}
+
+/** Anything with no url cannot be played, whatever the reason. */
+function isUnplayable(stream) {
+  return !stream?.url
+}
+
+// Amber rather than red: this is not a fault, it is a source this device
+// cannot use, and it sits alongside the codec badges from compatBadge.
+const P2P_BADGE = {
+  label: 'P2P',
+  color: '#fbbf24',
+  title: 'Torrent only, with no direct link. VaultTV cannot play this; a debrid service has not cached it yet.',
+}
+
 function StreamSortBar({ streams, sortBy, setSortBy, filterLang, setFilterLang, compatOnly, setCompatOnly }) {
   const langOptions = streamLangOptions(streams)
   const selectStyle = {
@@ -136,6 +172,13 @@ export function InlineStreamTray({ loading, streams, onSelect, preferredLang }) 
     ? sortAndFilterStreams(streams, { sortBy, filterLang, compatOnly, preferredLang })
     : null
 
+  // When every result is a bare torrent the list is not a list of choices, and
+  // saying so once at the top beats letting someone press each tile in turn to
+  // discover that none of them do anything.
+  const p2pCount      = streams ? streams.filter(isP2POnly).length : 0
+  const playableCount = streams ? streams.filter(st => !isUnplayable(st)).length : 0
+  const allUnplayable = !!streams && streams.length > 0 && playableCount === 0
+
   return (
     <div style={{
       margin: '0 0 0.25rem',
@@ -151,6 +194,24 @@ export function InlineStreamTray({ loading, streams, onSelect, preferredLang }) 
       )}
       {!loading && streams?.length === 0 && (
         <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>No streams found. Make sure your add-ons are installed.</p>
+      )}
+      {!loading && allUnplayable && (
+        <div style={{
+          background: 'rgba(251,191,36,0.08)',
+          border: '1px solid rgba(251,191,36,0.35)',
+          borderRadius: 'var(--radius)',
+          padding: '0.8rem 0.9rem',
+          marginBottom: '0.75rem',
+        }}>
+          <p style={{ margin: 0, fontSize: '0.86rem', fontWeight: 700, color: '#fbbf24' }}>
+            {p2pCount > 0 ? 'These sources are torrents, not links' : 'None of these sources can be played'}
+          </p>
+          <p style={{ margin: '0.35rem 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+            {p2pCount > 0
+              ? 'Your add-ons found this title, but every result is peer to peer with no direct link. VaultTV plays debrid links rather than torrents, so a debrid service has to cache the title first. Newly released titles often have nothing cached yet.'
+              : 'Your add-ons answered, but none of the results carried a playable link.'}
+          </p>
+        </div>
       )}
       {!loading && streams?.length > 0 && (
         <>
@@ -241,7 +302,11 @@ function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = 
   // On FireTV, ExoPlayer handles all codecs natively — treat everything as compatible
   const compat    = IS_FIRETV ? 'compatible' : streamCompat(s)
   const badge     = compatBadge(compat)
-  const dimmed    = compat === 'both-issues' && !companionOnline
+  const p2p       = isP2POnly(s)
+  // Dimmed for the same reason a codec-incompatible row is: the tile is still
+  // worth reading, so the user can see the release exists, but it is not
+  // something this device can open.
+  const dimmed    = (compat === 'both-issues' && !companionOnline) || isUnplayable(s)
   const hasIssue  = compat === 'audio-issue' || compat === 'video-issue' || compat === 'both-issues'
   const langs     = parseStreamLanguages(s)
   const meta      = parseStreamMeta(s)
@@ -276,7 +341,9 @@ function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = 
   }
 
   // Effective compat badge — show ⚡ when companion will auto-fix it
-  const effectiveBadge = hasIssue && companionOnline
+  const effectiveBadge = p2p
+    ? P2P_BADGE
+    : hasIssue && companionOnline
     ? { label: '⚡ Auto', color: '#4ade80', title: 'Will be transcoded automatically via companion' }
     : badge
 
@@ -303,6 +370,20 @@ function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = 
         </span>
         {meta.resolution && (
           <span style={{ fontSize: '0.7rem', color: 'var(--accent)', fontWeight: 700 }}>{meta.resolution}</span>
+        )}
+        {/* The rail carried no badge at all, which left a P2P entry on a TV
+            looking exactly like a playable one. It is skipped by the D-pad, so
+            without a marker it simply refuses to take focus for no visible
+            reason. Only the P2P case is shown here: codec badges matter less
+            on FireTV, where ExoPlayer decodes everything natively. */}
+        {p2p && (
+          <span style={{
+            alignSelf: 'flex-start', fontSize: '0.62rem', fontWeight: 700,
+            background: P2P_BADGE.color + '22', color: P2P_BADGE.color,
+            border: `1px solid ${P2P_BADGE.color}55`, borderRadius: 4, padding: '1px 5px',
+          }}>
+            {P2P_BADGE.label}
+          </span>
         )}
       </div>
     )
@@ -409,12 +490,13 @@ function StreamCard({ stream: s, onSelect, preferredLang, companionOnline = fals
   const compat    = IS_FIRETV ? 'compatible' : streamCompat(s)
   const badge     = compatBadge(compat)
   const hasIssue  = compat === 'audio-issue' || compat === 'video-issue' || compat === 'both-issues'
-  const dimmed    = compat === 'both-issues' && !companionOnline
+  const p2p       = isP2POnly(s)
+  const dimmed    = (compat === 'both-issues' && !companionOnline) || isUnplayable(s)
   const langs     = parseStreamLanguages(s)
   const meta      = parseStreamMeta(s)
   const langMatch = preferredLang && langs.length > 0 && !['MULTI','DUAL'].includes(langs[0]) && langs.includes(preferredLang)
   const qualMatch = (s.name || '').match(/4K|\d{3,4}p|HD|SD/i)
-  const effectiveBadge = hasIssue && companionOnline
+  const effectiveBadge = p2p ? P2P_BADGE : hasIssue && companionOnline
     ? { label: '⚡ Auto', color: '#4ade80', title: 'Will be transcoded automatically via companion' }
     : badge
   const baseBorder = langMatch ? 'rgba(251,191,36,0.45)'
