@@ -15,7 +15,7 @@
 import { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react'
 import { scanDirectory, parseFilename, matchTmdb, parseQuality } from '../lib/localScanner'
 import {
-  pingCompanion, addWatchedFolder, removeWatchedFolder, subscribeToChanges,
+  pingCompanion, pingCompanionDetail, addWatchedFolder, removeWatchedFolder, subscribeToChanges,
   scanFolder, streamUrl, streamByFilenameUrl, fetchLibrary, saveLibrary, listWatchedFolders,
 } from '../lib/companion'
 import { supabase } from '../lib/supabase'
@@ -91,6 +91,10 @@ export function LocalLibraryProvider({ children }) {
   const filesRef = useRef(files)
 
   const [companionOnline, setCompanionOnline] = useState(false)
+  // Whether this Media Server can play add-on results that carry only an
+  // infoHash. Tracked separately from reachability because an older server is
+  // perfectly reachable and simply cannot do it.
+  const [companionTorrents, setCompanionTorrents] = useState(false)
   const companionUnsub    = useRef(null)
   const rescanSourceRef   = useRef(null)
 
@@ -222,9 +226,10 @@ export function LocalLibraryProvider({ children }) {
   useEffect(() => {
     let cancelled = false
     async function init() {
-      const online = await pingCompanion()
+      const { online, torrents } = await pingCompanionDetail()
       if (cancelled) return
       setCompanionOnline(online)
+      setCompanionTorrents(torrents)
       if (!online) return
 
       // Load shared library from companion (LAN devices get same file list).
@@ -279,9 +284,13 @@ export function LocalLibraryProvider({ children }) {
     if (IS_ELECTRON) {
       retryTimer = setInterval(async () => {
         if (cancelled) { clearInterval(retryTimer); return }
-        const online = await pingCompanion()
+        // Same detail probe as the first attempt: a server that only becomes
+        // reachable later must still report what it can do, or torrent
+        // playback stays switched off for the rest of the session.
+        const { online, torrents } = await pingCompanionDetail()
         if (online) {
           setCompanionOnline(true)
+          setCompanionTorrents(torrents)
           clearInterval(retryTimer)
         }
       }, 3000)
@@ -794,7 +803,7 @@ export function LocalLibraryProvider({ children }) {
 
   return (
     <LocalLibraryContext.Provider value={{
-      sources, files, scanning, progress, error, hasHandles, companionOnline,
+      sources, files, scanning, progress, error, hasHandles, companionOnline, companionTorrents,
       addSource, removeSource, rescanSource, reGrantAll, recheckCompanion,
       getFileUrl, getLocalFile, getLocalVersions, hasLocal, getLocalEpisodeCount, matchFile, clearAll,
     }}>

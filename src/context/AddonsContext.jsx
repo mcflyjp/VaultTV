@@ -30,6 +30,25 @@ async function pushCloudAddons(userId, addons) {
   if (error) throw error
 }
 
+/* ── Manifest shape helpers ── */
+
+/**
+ * Whether an add-on offers a resource, in either manifest shape.
+ *
+ * The Stremio manifest spec allows resources to be plain strings ("stream") or
+ * objects carrying their own type list ({ name: "stream", types: [...] }).
+ * Both are valid and real add-ons use both: Torrentio's public manifest uses
+ * the object form while many others use strings.
+ *
+ * A plain `resources.includes('stream')` is false for the object form, so an
+ * add-on declaring itself that way was silently dropped and never queried.
+ * That failed as an empty stream list with no error anywhere, which looks
+ * identical to an add-on that simply found nothing.
+ */
+function hasResource(addon, name) {
+  return (addon?.resources || []).some(r => r === name || r?.name === name)
+}
+
 export function AddonsProvider({ children }) {
   const [addons, setAddons] = useState(() => {
     try { return JSON.parse(localStorage.getItem('vt-addons') || '[]') }
@@ -119,7 +138,7 @@ export function AddonsProvider({ children }) {
     const id = season != null ? `${imdbId}:${season}:${episode}` : imdbId
 
     // Query all eligible addons in parallel
-    const eligible = addons.filter(a => a.resources?.includes('stream') && a.types?.includes(stremioType))
+    const eligible = addons.filter(a => hasResource(a, 'stream') && a.types?.includes(stremioType))
     const settled = await Promise.allSettled(
       eligible.map(async addon => {
         const base = addon.manifestUrl.replace('/manifest.json', '')
@@ -166,7 +185,7 @@ export function AddonsProvider({ children }) {
   function getStreamsBySource(type, imdbId, season, episode, onUpdate) {
     const stremioType = type === 'tv' ? 'series' : type
     const id = season != null ? `${imdbId}:${season}:${episode}` : imdbId
-    const eligible = addons.filter(a => a.resources?.includes('stream') && a.types?.includes(stremioType))
+    const eligible = addons.filter(a => hasResource(a, 'stream') && a.types?.includes(stremioType))
 
     let cancelled = false
     const controllers = []
@@ -209,7 +228,7 @@ export function AddonsProvider({ children }) {
     const id = season != null ? `${imdbId}:${season}:${episode}` : imdbId
 
     const eligible = addons.filter(a =>
-      (a.resources || []).some(r => r === 'subtitles' || r?.name === 'subtitles')
+      hasResource(a, 'subtitles')
     )
     const settled = await Promise.allSettled(
       eligible.map(async addon => {

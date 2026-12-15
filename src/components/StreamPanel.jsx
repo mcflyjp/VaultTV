@@ -17,7 +17,7 @@ import { FiPlay } from 'react-icons/fi'
 import { Component } from 'react'
 import { useLocalLibrary } from '../context/LocalLibraryContext'
 import { sortAndFilterStreams, streamCompat, compatBadge, parseStreamLanguages, parseStreamMeta, parseStreamCodecs, LANG_LABELS } from '../lib/streamCompat'
-import { transcodeUrl } from '../lib/companion'
+import { transcodeUrl, torrentUrl } from '../lib/companion'
 
 const IS_FIRETV = /VaultTV-FireTV/i.test(navigator.userAgent)
 
@@ -83,9 +83,28 @@ function isP2POnly(stream) {
   return !stream?.url && !!stream?.infoHash
 }
 
-/** Anything with no url cannot be played, whatever the reason. */
-function isUnplayable(stream) {
-  return !stream?.url
+/**
+ * Whether a stream can be played at all, given what the Media Server can do.
+ *
+ * A P2P result is playable only when a Media Server is reachable AND new
+ * enough to run the torrent engine. Both halves matter: an older server is
+ * perfectly reachable and would 404 the request.
+ */
+function isUnplayable(stream, canTorrent = false) {
+  if (stream?.url) return false
+  return !(canTorrent && stream?.infoHash)
+}
+
+/**
+ * The URL to actually play, which for a torrent is the Media Server's.
+ *
+ * Everything downstream, the player and the transcoder alike, then deals with
+ * an ordinary HTTP video URL and never learns a swarm was involved.
+ */
+function playableUrl(stream, canTorrent = false) {
+  if (stream?.url) return stream.url
+  if (canTorrent && stream?.infoHash) return torrentUrl(stream.infoHash, stream.fileIdx)
+  return null
 }
 
 // Amber rather than red: this is not a fault, it is a source this device
@@ -162,22 +181,52 @@ function StreamSortBar({ streams, sortBy, setSortBy, filterLang, setFilterLang, 
 }
 
 /** Horizontal stream tray that slides in below a clicked episode row */
+/**
+ * Says once, at the top of a stream list, that nothing in it can be played.
+ *
+ * Every surface renders its streams through one of several components, and the
+ * marking on an individual tile is easy to miss when forty of them carry it.
+ * Stating the reason once, above the list, is what turns "nothing works" into
+ * something a person can act on.
+ *
+ * Renders nothing whenever at least one stream is playable, so an ordinary
+ * list is untouched.
+ */
+function UnplayableNotice({ loading, streams, canTorrent = false }) {
+  if (loading || !streams || streams.length === 0) return null
+  const playable = streams.filter(s => !isUnplayable(s, canTorrent)).length
+  if (playable > 0) return null
+  const p2pCount = streams.filter(isP2POnly).length
+
+  return (
+    <div style={{
+      background: 'rgba(251,191,36,0.08)',
+      border: '1px solid rgba(251,191,36,0.35)',
+      borderRadius: 'var(--radius)',
+      padding: '0.8rem 0.9rem',
+      marginBottom: '0.75rem',
+    }}>
+      <p style={{ margin: 0, fontSize: '0.86rem', fontWeight: 700, color: '#fbbf24' }}>
+        {p2pCount > 0 ? 'These sources are torrents, not links' : 'None of these sources can be played'}
+      </p>
+      <p style={{ margin: '0.35rem 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+        {p2pCount > 0
+          ? 'Every result for this title is peer to peer rather than a direct link. Start the VaultTV Media Server and these become playable: it joins the swarm and streams the video to this device. Without it, only titles a debrid service has already cached can play.'
+          : 'Your add-ons answered, but none of the results carried a playable link.'}
+      </p>
+    </div>
+  )
+}
+
 export function InlineStreamTray({ loading, streams, onSelect, preferredLang }) {
   const [sortBy,      setSortBy]      = useState('default')
   const [filterLang,  setFilterLang]  = useState('')
   const [compatOnly,  setCompatOnly]  = useState(false)
-  const { companionOnline } = useLocalLibrary()
+  const { companionOnline, companionTorrents } = useLocalLibrary()
 
   const sorted = streams
     ? sortAndFilterStreams(streams, { sortBy, filterLang, compatOnly, preferredLang })
     : null
-
-  // When every result is a bare torrent the list is not a list of choices, and
-  // saying so once at the top beats letting someone press each tile in turn to
-  // discover that none of them do anything.
-  const p2pCount      = streams ? streams.filter(isP2POnly).length : 0
-  const playableCount = streams ? streams.filter(st => !isUnplayable(st)).length : 0
-  const allUnplayable = !!streams && streams.length > 0 && playableCount === 0
 
   return (
     <div style={{
@@ -195,24 +244,7 @@ export function InlineStreamTray({ loading, streams, onSelect, preferredLang }) 
       {!loading && streams?.length === 0 && (
         <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>No streams found. Make sure your add-ons are installed.</p>
       )}
-      {!loading && allUnplayable && (
-        <div style={{
-          background: 'rgba(251,191,36,0.08)',
-          border: '1px solid rgba(251,191,36,0.35)',
-          borderRadius: 'var(--radius)',
-          padding: '0.8rem 0.9rem',
-          marginBottom: '0.75rem',
-        }}>
-          <p style={{ margin: 0, fontSize: '0.86rem', fontWeight: 700, color: '#fbbf24' }}>
-            {p2pCount > 0 ? 'These sources are torrents, not links' : 'None of these sources can be played'}
-          </p>
-          <p style={{ margin: '0.35rem 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-            {p2pCount > 0
-              ? 'Your add-ons found this title, but every result is peer to peer with no direct link. VaultTV plays debrid links rather than torrents, so a debrid service has to cache the title first. Newly released titles often have nothing cached yet.'
-              : 'Your add-ons answered, but none of the results carried a playable link.'}
-          </p>
-        </div>
-      )}
+      <UnplayableNotice loading={loading} streams={streams} canTorrent={companionTorrents} />
       {!loading && streams?.length > 0 && (
         <>
           <StreamSortBar
@@ -225,7 +257,7 @@ export function InlineStreamTray({ loading, streams, onSelect, preferredLang }) 
             <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>No streams match the current filters.</p>
           ) : (
             <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', paddingBottom: '0.25rem' }} className="shelf-scroll">
-              {sorted.map((s, i) => <StreamCard key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} />)}
+              {sorted.map((s, i) => <StreamCard key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} canTorrent={companionTorrents} />)}
             </div>
           )}
         </>
@@ -238,7 +270,7 @@ export function StreamPanel({ loading, streams, onSelect, preferredLang, layout 
   const [sortBy,      setSortBy]      = useState('default')
   const [filterLang,  setFilterLang]  = useState('')
   const [compatOnly,  setCompatOnly]  = useState(false)
-  const { companionOnline } = useLocalLibrary()
+  const { companionOnline, companionTorrents } = useLocalLibrary()
 
   const sorted = streams
     ? sortAndFilterStreams(streams, { sortBy, filterLang, compatOnly, preferredLang })
@@ -260,6 +292,7 @@ export function StreamPanel({ loading, streams, onSelect, preferredLang, layout 
       {!loading && streams?.length === 0 && (
         <p style={{ color: 'var(--text-secondary)', margin: 0 }}>No streams found. Make sure your add-ons are installed.</p>
       )}
+      <UnplayableNotice loading={loading} streams={streams} canTorrent={companionTorrents} />
       {!loading && streams?.length > 0 && (
         <>
           <StreamSortBar
@@ -276,7 +309,7 @@ export function StreamPanel({ loading, streams, onSelect, preferredLang, layout 
                the detail page, where vertical room was the scarce thing; here
                it is not, and a row can be read from a sofa. */
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              {sorted.map((s, i) => <StreamPanelRow key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} large />)}
+              {sorted.map((s, i) => <StreamPanelRow key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} canTorrent={companionTorrents} large />)}
             </div>
           ) : IS_FIRETV ? (
             /* overscrollBehavior: contain stops a horizontal scroll that has
@@ -289,24 +322,24 @@ export function StreamPanel({ loading, streams, onSelect, preferredLang, layout 
               overflowX: 'auto', paddingBottom: '0.5rem',
               overscrollBehavior: 'contain', scrollPaddingLeft: '1rem', scrollPaddingRight: '1rem',
             }}>
-              {sorted.map((s, i) => <StreamPanelRow key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} horizontal />)}
+              {sorted.map((s, i) => <StreamPanelRow key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} canTorrent={companionTorrents} horizontal />)}
             </div>
-          ) : sorted.map((s, i) => <StreamPanelRow key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} />)}
+          ) : sorted.map((s, i) => <StreamPanelRow key={i} stream={s} onSelect={onSelect} preferredLang={preferredLang} companionOnline={companionOnline} canTorrent={companionTorrents} />)}
         </>
       )}
     </div>
   )
 }
 
-function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = false, horizontal = false, large = false }) {
+function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = false, canTorrent = false, horizontal = false, large = false }) {
   // On FireTV, ExoPlayer handles all codecs natively — treat everything as compatible
   const compat    = IS_FIRETV ? 'compatible' : streamCompat(s)
   const badge     = compatBadge(compat)
-  const p2p       = isP2POnly(s)
-  // Dimmed for the same reason a codec-incompatible row is: the tile is still
-  // worth reading, so the user can see the release exists, but it is not
-  // something this device can open.
-  const dimmed    = (compat === 'both-issues' && !companionOnline) || isUnplayable(s)
+  // Badged only while it cannot actually be played. Once the Media Server can
+  // run the swarm these behave like any other stream, and labelling them would
+  // be noise about an implementation detail.
+  const p2p       = isP2POnly(s) && isUnplayable(s, canTorrent)
+  const dimmed    = (compat === 'both-issues' && !companionOnline) || isUnplayable(s, canTorrent)
   const hasIssue  = compat === 'audio-issue' || compat === 'video-issue' || compat === 'both-issues'
   const langs     = parseStreamLanguages(s)
   const meta      = parseStreamMeta(s)
@@ -328,15 +361,16 @@ function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = 
   const rawTooltip = [s.name, s.title, companionOnline && hasIssue ? '⚡ Auto-transcoding via companion' : badge?.title].filter(Boolean).join('\n─────\n')
 
   function handleClick() {
-    if (!s.url) return
+    const url = playableUrl(s, canTorrent)
+    if (!url) return
     if (hasIssue && companionOnline) {
       const { videoCodec } = parseStreamCodecs(s)
       const needsVideoTranscode = videoCodec && !['h264','avc','x264'].includes(videoCodec.toLowerCase())
       // Use preferred language so ffmpeg picks the right audio track by default
       const al = preferredLang && langs.includes(preferredLang) ? preferredLang : ''
-      onSelect(transcodeUrl(s.url, 0, needsVideoTranscode, al), s)
+      onSelect(transcodeUrl(url, 0, needsVideoTranscode, al), s)
     } else {
-      onSelect(s.url, s)
+      onSelect(url, s)
     }
   }
 
@@ -350,14 +384,14 @@ function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = 
   if (horizontal) {
     return (
       <div
-        tabIndex={s.url ? 0 : -1}
+        tabIndex={isUnplayable(s, canTorrent) ? -1 : 0}
         data-card
         onClick={handleClick}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') handleClick() }}
         style={{
           flexShrink: 0, width: 180, padding: '0.6rem 0.75rem',
           background: langMatch ? 'rgba(251,191,36,0.05)' : 'var(--bg-secondary)',
-          borderRadius: 'var(--radius)', cursor: s.url ? 'pointer' : 'default',
+          borderRadius: 'var(--radius)', cursor: isUnplayable(s, canTorrent) ? 'default' : 'pointer',
           border: `1px solid ${langMatch ? 'rgba(251,191,36,0.35)' : 'rgba(74,222,128,0.25)'}`,
           opacity: dimmed ? 0.5 : 1, display: 'flex', flexDirection: 'column', gap: '0.3rem',
         }}
@@ -391,7 +425,7 @@ function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = 
 
   return (
     <div
-      tabIndex={s.url ? 0 : -1}
+      tabIndex={isUnplayable(s, canTorrent) ? -1 : 0}
       data-card
       title={rawTooltip}
       onClick={handleClick}
@@ -409,7 +443,7 @@ function StreamPanelRow({ stream: s, onSelect, preferredLang, companionOnline = 
           ? (langMatch ? 'rgba(251,191,36,0.14)' : 'rgba(12,12,16,0.55)')
           : (langMatch ? 'rgba(251,191,36,0.05)' : 'var(--bg-secondary)'),
         backdropFilter: large ? 'blur(10px)' : undefined,
-        borderRadius: 'var(--radius)', cursor: s.url ? 'pointer' : 'default',
+        borderRadius: 'var(--radius)', cursor: isUnplayable(s, canTorrent) ? 'default' : 'pointer',
         border: `1px solid ${langMatch ? 'rgba(251,191,36,0.35)' : compat === 'compatible' || (hasIssue && companionOnline) ? 'rgba(74,222,128,0.25)' : 'rgba(255,255,255,0.14)'}`,
         opacity: dimmed ? 0.5 : 1,
       }}
@@ -485,13 +519,13 @@ function streamLangOptions(streams) {
   return [...seen].sort()
 }
 
-function StreamCard({ stream: s, onSelect, preferredLang, companionOnline = false }) {
+function StreamCard({ stream: s, onSelect, preferredLang, companionOnline = false, canTorrent = false }) {
   // On FireTV, ExoPlayer handles all codecs natively — treat everything as compatible
   const compat    = IS_FIRETV ? 'compatible' : streamCompat(s)
   const badge     = compatBadge(compat)
   const hasIssue  = compat === 'audio-issue' || compat === 'video-issue' || compat === 'both-issues'
-  const p2p       = isP2POnly(s)
-  const dimmed    = (compat === 'both-issues' && !companionOnline) || isUnplayable(s)
+  const p2p       = isP2POnly(s) && isUnplayable(s, canTorrent)
+  const dimmed    = (compat === 'both-issues' && !companionOnline) || isUnplayable(s, canTorrent)
   const langs     = parseStreamLanguages(s)
   const meta      = parseStreamMeta(s)
   const langMatch = preferredLang && langs.length > 0 && !['MULTI','DUAL'].includes(langs[0]) && langs.includes(preferredLang)
@@ -506,28 +540,29 @@ function StreamCard({ stream: s, onSelect, preferredLang, companionOnline = fals
   const rawTooltip = [s.name, s.title, companionOnline && hasIssue ? '⚡ Auto-transcoding via companion' : effectiveBadge?.title].filter(Boolean).join('\n─────\n')
 
   function handleClick() {
-    if (!s.url) return
+    const url = playableUrl(s, canTorrent)
+    if (!url) return
     if (hasIssue && companionOnline) {
       const { videoCodec } = parseStreamCodecs(s)
       const needsVideoTranscode = videoCodec && !['h264','avc','x264'].includes(videoCodec.toLowerCase())
       const al = preferredLang && langs.includes(preferredLang) ? preferredLang : ''
-      onSelect(transcodeUrl(s.url, 0, needsVideoTranscode, al), s)
+      onSelect(transcodeUrl(url, 0, needsVideoTranscode, al), s)
     } else {
-      onSelect(s.url, s)
+      onSelect(url, s)
     }
   }
 
   return (
     <button
       onClick={handleClick}
-      disabled={!s.url}
+      disabled={isUnplayable(s, canTorrent)}
       title={rawTooltip}
       style={{
         flexShrink: 0, width: 176, opacity: dimmed ? 0.45 : 1,
         background: langMatch ? 'rgba(251,191,36,0.04)' : 'var(--bg-card)',
         border: `1px solid ${baseBorder}`,
         borderRadius: 'var(--radius)', padding: '0.65rem 0.75rem',
-        cursor: s.url ? 'pointer' : 'default', textAlign: 'left',
+        cursor: isUnplayable(s, canTorrent) ? 'default' : 'pointer', textAlign: 'left',
         transition: 'border-color 0.15s, background 0.15s',
       }}
       onMouseEnter={e => { if (!dimmed) { e.currentTarget.style.borderColor = 'var(--accent)'; e.currentTarget.style.background = 'rgba(124,58,237,0.12)' }}}

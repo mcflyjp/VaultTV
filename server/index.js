@@ -25,6 +25,7 @@ const zlib         = require('zlib')
 const { spawn }    = require('child_process')
 const os           = require('os')
 const dns          = require('dns')
+const torrents     = require('./torrent')
 const dav          = require('./webdav')
 const plat         = require('./platforms')
 
@@ -547,7 +548,12 @@ app.use((req, res, next) => {
   next()
 })
 
-app.get('/ping', (req, res) => res.json({ ok: true }))
+// Unauthenticated on purpose, and the only capability probe a client can make
+// before it has a session: `torrents` tells it whether this server can play an
+// add-on result carrying only an infoHash. An older Media Server omits the
+// field, and a client reading it as absent keeps marking those unplayable
+// rather than offering a link that would 404.
+app.get('/ping', (req, res) => res.json({ ok: true, torrents: torrents.isAvailable() }))
 
 // Client-side diagnostics funnel. The Android app runs inside a WebView with
 // no reachable devtools, so player errors were invisible from here and had to
@@ -575,6 +581,13 @@ app.use((req, res, next) => {
   // (stream is gated by watched-folder path check inside streamFile)
   if (req.path.startsWith('/__') || req.path.startsWith('/auth/')) return next()
   if (req.path === '/stream' || req.path === '/stream/by-filename') return next()
+  // Torrent playback is exempt for the same reason /stream is: the URL is
+  // handed to an external player, VLC or MX on a TV, which carries none of
+  // this server's cookies. The infoHash in the path is the only thing it can
+  // reach, it is validated as 40 hex characters, and it names a torrent the
+  // caller already knew about, so this exposes no file of the user's that a
+  // path could not already name.
+  if (req.path.startsWith('/torrent/')) return next()
   requireAuth(req, res, next)
 })
 
@@ -587,6 +600,11 @@ app.get('/api/health', (req, res) => {
     watching: watchedFolders.length,
     uptime:  Math.floor(process.uptime()),
     tmdbKey: !!tmdbKey(),
+    // Lets a client know, before it offers one, whether this server can play
+    // an add-on result that carries only an infoHash. A client talking to an
+    // older Media Server sees this absent and keeps marking those unplayable
+    // rather than handing out a link that would 404.
+    torrents: torrents.isAvailable(),
   })
 })
 
@@ -1758,6 +1776,40 @@ app.get('/stream', (req, res) => {
   const filePath = req.query.path
   if (!filePath) return res.status(400).json({ error: 'path required' })
   return streamFile(req, res)
+})
+
+/* ── Torrent streaming ── */
+
+/**
+ * Play an add-on result that carried only an infoHash.
+ *
+ * Deliberately shaped like /stream: the client asks for a URL and gets video
+ * with range support, and nothing downstream, player or transcoder, needs to
+ * know a swarm was involved. See torrent.js for why the engine lives here
+ * rather than in the client.
+ *
+ * `i` is the add-on's fileIdx, which matters for a season pack where it is the
+ * only thing telling one episode from another.
+ */
+app.get('/torrent/:infoHash', (req, res) => {
+  const infoHash = String(req.params.infoHash || '').toLowerCase()
+  // A bare 40 character hex hash. Validated rather than trusted because it is
+  // used to join a swarm, and because anything else is a client bug worth
+  // failing loudly instead of timing out on.
+  if (!/^[0-9a-f]{40}$/.test(infoHash)) {
+    return res.status(400).json({ error: 'infoHash must be 40 hex characters' })
+  }
+  const rawIdx  = req.query.i
+  const fileIdx = rawIdx != null && rawIdx !== '' && Number.isInteger(Number(rawIdx))
+    ? Number(rawIdx)
+    : null
+  return torrents.streamTorrent(req, res, infoHash, fileIdx)
+})
+
+/** What the swarm is doing, for Settings and for diagnosing a slow start. */
+app.get('/torrent-status', async (req, res) => {
+  try { res.json(await torrents.status()) }
+  catch (e) { res.status(500).json({ error: e.message }) }
 })
 
 function streamFile(req, res) {

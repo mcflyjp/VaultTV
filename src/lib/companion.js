@@ -74,16 +74,50 @@ export function toLanUrl(url, lanBase) {
 
 /** Check if companion is reachable. Resolves to true/false. */
 export async function pingCompanion() {
+  return (await pingCompanionDetail()).online
+}
+
+/**
+ * Reachability plus what this particular server can do.
+ *
+ * Kept separate from pingCompanion, which returns a plain boolean that several
+ * callers test directly; handing them an object instead would make every one
+ * of those tests pass unconditionally.
+ *
+ * `torrents` is false for a Media Server predating torrent playback, which
+ * simply omits the field. That is the case worth getting right: a client that
+ * assumed the capability would offer a link that 404s.
+ */
+export async function pingCompanionDetail() {
   try {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 6000)
     try {
       const r = await fetch(`${BASE}/ping`, { signal: ctrl.signal })
-      return r.ok
+      if (!r.ok) return { online: false, torrents: false }
+      const body = await r.json().catch(() => ({}))
+      return { online: true, torrents: body?.torrents === true }
     } finally { clearTimeout(timer) }
   } catch {
-    return false
+    return { online: false, torrents: false }
   }
+}
+
+/**
+ * A playable URL for an add-on result that carried only an infoHash.
+ *
+ * The Media Server joins the swarm and serves the file over HTTP with range
+ * support, so what comes back here is an ordinary video URL: the player, and
+ * the transcoder if one is needed, never learn a torrent was involved.
+ *
+ * fileIdx is the add-on's own index into the torrent and matters for a season
+ * pack, where it is the only thing distinguishing one episode from another.
+ */
+export function torrentUrl(infoHash, fileIdx) {
+  const params = new URLSearchParams()
+  if (fileIdx != null) params.set('i', String(fileIdx))
+  const qs = params.toString()
+  return `${BASE}/torrent/${String(infoHash).toLowerCase()}${qs ? `?${qs}` : ''}`
 }
 
 /** List folders the companion is watching */
