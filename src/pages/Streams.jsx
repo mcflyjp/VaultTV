@@ -159,6 +159,10 @@ export default function Streams() {
       title: episode ? `${title} · ${heading}` : title,
       year: (detail?.release_date || detail?.first_air_date)?.slice(0, 4),
       poster,
+      // Carries the chooser screen's artwork into playback, so the wait for the
+      // first frame looks like the screen it was started from rather than a
+      // black field.
+      backdrop,
       subtitleTracks: stream?._subtitles || [],
       imdbId,
       mediaType: type,

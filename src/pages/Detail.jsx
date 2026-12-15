@@ -512,6 +512,7 @@ export default function Detail() {
                 url,
                 title:          epTitle,
                 poster,
+                backdrop,
                 subtitleTracks: autoSubs,
                 imdbId,
                 mediaType:      'tv',
@@ -774,6 +775,7 @@ export default function Detail() {
                   if (!versions.length) return null
                   return (
                     <LocalPlayButton
+                      backdrop={backdrop}
                       versions={versions}
                       getFileUrl={getFileUrl}
                       play={play}
@@ -903,6 +905,7 @@ export default function Detail() {
                             url,
                             title: `${title} · S${String(selectedSeason).padStart(2,'0')}E${String(ep.episode_number).padStart(2,'0')} · ${ep.name}`,
                             poster: IMG(detail?.poster_path, 'w780'),
+                            backdrop,
                             subtitleTracks: autoSubs,
                             imdbId,
                             mediaType: 'tv',
@@ -938,6 +941,7 @@ export default function Detail() {
                             title: epTitle,
                             year: (detail?.release_date || detail?.first_air_date)?.slice(0, 4),
                             poster: IMG(detail?.poster_path, 'w780'),
+                            backdrop,
                             subtitleTracks: stream?._subtitles || [],
                             imdbId,
                             mediaType: 'tv',
@@ -1061,6 +1065,7 @@ export default function Detail() {
                   title,
                   year: (detail?.release_date || detail?.first_air_date)?.slice(0, 4),
                   poster: IMG(detail?.poster_path, 'w780'),
+                  backdrop,
                   subtitleTracks: stream?._subtitles || [],
                   imdbId,
                   mediaType: type,
@@ -1132,7 +1137,7 @@ function LoadingState() {
 }
 
 /** Split-button: plays best version by default; ▼ reveals version picker */
-function LocalPlayButton({ versions, getFileUrl, play, title, detail, tmdbId, imdbId, mediaType, subtitleTracks = [], setMusicDismissed, getSavedProgress, onProgress, onStartWatching }) {
+function LocalPlayButton({ versions, getFileUrl, play, title, detail, backdrop, tmdbId, imdbId, mediaType, subtitleTracks = [], setMusicDismissed, getSavedProgress, onProgress, onStartWatching }) {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const ref = useState(null)
@@ -1154,6 +1159,7 @@ function LocalPlayButton({ versions, getFileUrl, play, title, detail, tmdbId, im
         url, title,
         year: (detail?.release_date || detail?.first_air_date)?.slice(0, 4),
         poster: IMG(detail?.poster_path, 'w780'),
+        backdrop,
         subtitleTracks,
         imdbId,
         mediaType,

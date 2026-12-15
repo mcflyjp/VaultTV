@@ -1360,29 +1360,62 @@ export default function VideoPlayer() {
         </div>
       )}
 
-      {/* ── Buffering overlay — poster with slow pulse ── */}
-      {buffering && !error && session?.poster && (
+      {/* ── Buffering overlay ── */}
+      {/* Wears the same artwork as the screen playback was started from, so
+          waiting for the first frame reads as the same place rather than a
+          black field with something spinning on it. The treatment is copied
+          from Streams.jsx deliberately: the point is that the two are
+          indistinguishable until video appears.
+
+          The title pulses in place of a spinner because on a TV, across a
+          room, it answers the question actually being asked while waiting,
+          which is what is loading, not whether something is happening. */}
+      {buffering && !error && (
         <div style={{
-          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: 'rgba(0,0,0,0.75)', pointerEvents: 'none', zIndex: 5,
+          position: 'absolute', inset: 0, display: 'flex',
+          alignItems: 'center', justifyContent: 'center',
+          pointerEvents: 'none', zIndex: 5, overflow: 'hidden',
         }}>
-          <img
-            src={session.poster}
-            alt=""
-            style={{
-              height: '55%', maxHeight: 320, borderRadius: 8,
-              boxShadow: '0 8px 40px rgba(0,0,0,0.9)',
-              animation: 'bufferPulse 1.8s ease-in-out infinite',
-            }}
-          />
-        </div>
-      )}
-      {buffering && !error && !session?.poster && (
-        <div style={{
-          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          pointerEvents: 'none', zIndex: 5,
-        }}>
-          <div style={{ width: 48, height: 48, borderRadius: '50%', border: '4px solid rgba(255,255,255,0.15)', borderTopColor: 'var(--accent)', animation: 'spin 0.9s linear infinite' }} />
+          {session?.backdrop ? (
+            <>
+              <div style={{
+                position: 'absolute', inset: 0,
+                backgroundImage: `url(${session.backdrop})`,
+                backgroundSize: 'cover', backgroundPosition: 'center top',
+                opacity: 0.6, filter: 'brightness(0.65)',
+              }} />
+              <div style={{
+                position: 'absolute', inset: 0,
+                background: 'linear-gradient(to bottom, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.55) 55%, rgba(0,0,0,0.72) 100%)',
+              }} />
+            </>
+          ) : (
+            // No artwork for this title: a plain wash, which is still quieter
+            // than the poster that used to fill the screen here.
+            <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.75)' }} />
+          )}
+
+          {session?.title ? (
+            <h2 style={{
+              position: 'relative', margin: 0, padding: '0 8%',
+              textAlign: 'center', maxWidth: '90%',
+              fontSize: 'clamp(1.4rem, 4vw, 3rem)', fontWeight: 800,
+              letterSpacing: '-0.01em', lineHeight: 1.2,
+              color: '#fff',
+              // Keeps the words legible over whatever part of the artwork
+              // happens to sit behind them.
+              textShadow: '0 2px 24px rgba(0,0,0,0.85), 0 1px 4px rgba(0,0,0,0.9)',
+              animation: 'bufferPulse 2.4s ease-in-out infinite',
+            }}>
+              {session.title}
+            </h2>
+          ) : (
+            <div style={{
+              position: 'relative', width: 48, height: 48, borderRadius: '50%',
+              border: '4px solid rgba(255,255,255,0.15)', borderTopColor: 'var(--accent)',
+              animation: 'spin 0.9s linear infinite',
+            }} />
+          )}
         </div>
       )}
 
@@ -1955,7 +1988,7 @@ export default function VideoPlayer() {
       <style>{`
         @keyframes bufferPulse {
           0%, 100% { opacity: 1; }
-          50%       { opacity: 0.35; }
+          50%       { opacity: 0.55; }
         }
         @keyframes spin {
           to { transform: rotate(360deg); }
