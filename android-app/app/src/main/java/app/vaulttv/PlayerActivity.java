@@ -453,10 +453,24 @@ public class PlayerActivity extends Activity {
         }).start();
     }
 
+    /**
+     * Hand the stream to VLC, resuming where ExoPlayer actually stopped.
+     *
+     * This previously passed startTimeMs, the position the Activity was
+     * LAUNCHED at, which is set once in onCreate and never updated. A failure
+     * part-way through therefore threw away everything watched since the
+     * launch and VLC started the title over, which reads as "it restarted the
+     * video" rather than as a recovered playback error.
+     */
     private void finishForVlcFallback() {
+        long resumeMs = startTimeMs;
+        if (player != null) {
+            long pos = player.getCurrentPosition();
+            if (pos > 0) resumeMs = pos;
+        }
         Intent result = new Intent();
         result.putExtra("url",           url);
-        result.putExtra("start_time_ms", startTimeMs);
+        result.putExtra("start_time_ms", resumeMs);
         setResult(RESULT_RETRY_VLC, result);
         finish();
     }
