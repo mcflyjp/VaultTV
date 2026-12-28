@@ -135,3 +135,36 @@
 - src/components/PlaylistModal.jsx
 - src/pages/Queue.jsx
 - src/pages/Playlists.jsx
+
+---
+
+## Reference — Fire TV sideloading
+
+**Downloader code: `6945467`**
+
+Enter it in the Downloader app on a Fire TV stick instead of typing a URL.
+It is an [AFTVnews URL Shortener](https://go.aftvnews.com/) code that resolves to:
+
+```
+https://github.com/mcflyjp/VaultTV/releases/download/v2026.06.08/VaultTV-FireTV.apk
+```
+
+The code points at that URL, not at a particular build, so refreshing the
+`VaultTV-FireTV.apk` asset on the `v2026.06.08` release is what ships a new
+APK to the stick. The code itself never changes.
+
+Which build belongs in that slot:
+
+| Variant | Package | Launcher name | Web build loaded | Asset |
+|---|---|---|---|---|
+| `release` | `app.vaulttv` | VaultTV | `vaulttv.pages.dev` | `v2026.06.08` / `VaultTV-FireTV.apk` |
+| `beta` | `app.vaulttv.beta` | VaultTV Beta | preview branch | `beta` / `VaultTV-Beta.apk` |
+
+The two install side by side and must stay in their own slots: the June
+release is public and not flagged pre-release, so anyone sideloading VaultTV
+gets whatever sits there. It takes the main app only. All variants are signed
+with the debug key, so either installs over its own previous version without
+an uninstall.
+
+Note that `6945467` is seven digits. A six-digit `695467` also resolves, but
+it belongs to someone else and its target is dead.
