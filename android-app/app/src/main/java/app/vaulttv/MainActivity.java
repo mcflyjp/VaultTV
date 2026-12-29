@@ -528,7 +528,17 @@ public class MainActivity extends Activity {
                 intent.putExtra("title",         title);
                 intent.putExtra("position",      (int)(startTimeSec * 1000));
                 intent.putExtra("return_result",  true);
-                intent.putExtra("decode_mode",    (byte) 1); // hardware decode
+                // decode_mode is deliberately NOT set.
+                //
+                // Passing (byte) 1 forced hardware decoding. When a track is not
+                // hardware decodable on the device, MX cannot honour that and
+                // says so in a dialog, which has to be dismissed before it
+                // restarts the title on the software decoder. Playback worked,
+                // so the only thing the override ever produced on a Fire TV
+                // stick was an interruption.
+                //
+                // Omitting it leaves the choice to MX's own decoder preference,
+                // which already falls back from hardware to software silently.
 
                 try {
                     org.json.JSONArray urls   = new org.json.JSONArray(subtitleUrls != null ? subtitleUrls : "[]");
